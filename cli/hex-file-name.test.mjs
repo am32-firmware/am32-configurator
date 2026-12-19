@@ -71,3 +71,17 @@ test('name must terminate inside its 32-byte region', () => {
     const hex = parseSegments([[0x08004400, Array(32).fill(65).concat(0)]]);
     assert.equal(Flash.getFileName(hex, 0x08004400), null);
 });
+
+test('MCXA13x family: the A13X build and the A153 build it replaced', () => {
+    // AM32 renamed FRDM_A153 to MR_ESC_SINGLE_A13X; ESCs in the field still
+    // carry the old name
+    assert.equal(Mcu.mcuTypeFromFileName('MR_ESC_SINGLE_A13X'), 'A13X');
+    assert.equal(Mcu.mcuTypeFromFileName('FRDM_A153'), 'A153');
+    // a bootloader or firmware built for one fits the other
+    assert.ok(Mcu.isSameMcuFamily('A153', 'A13X'));
+    assert.ok(Mcu.isSameMcuFamily('A13X', 'A153'));
+    assert.ok(Mcu.isSameMcuFamily('G431', 'G431'));
+    assert.ok(!Mcu.isSameMcuFamily('A13X', 'G431'));
+    assert.ok(!Mcu.isSameMcuFamily(null, 'A13X'));
+    assert.ok(!Mcu.isSameMcuFamily(undefined, undefined));
+});

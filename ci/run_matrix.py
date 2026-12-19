@@ -3,7 +3,8 @@
 Protocol test matrix: run cli/am32cli.mjs against the pure-python
 bootloader emulator (ci/bootloader_sim.py) over every combination of
 transport (direct / 4way), bootloader generation (old = V17-era
-protocol v2, new = V19-era protocol v3) and flash size (32/64/128k).
+protocol v2, new = V19-era protocol v3) and flash size (32/64/128k),
+plus the MCXA13x (a13x) bootloader, which only exists as protocol v3.
 
 Not every cell is expected to pass - the app refuses 128k parts on
 pre-v3 bootloaders (no address_shift on the wire)
@@ -14,9 +15,9 @@ by design, and those refusals are part of what is being tested:
   4way + 128k + old                 128k parts need v3 devinfo; the app
                                     must fail with its "requires v3" error
 
-Everything else must pass end to end (connect, settings write/readback,
-full flash, post-flash reconnect). Exit 0 only if every cell behaves as
-expected.
+Everything else must pass end to end (connect with the MCU type read
+from the file name, settings write/readback, full flash, post-flash
+reconnect). Exit 0 only if every cell behaves as expected.
 '''
 
 import os
@@ -44,6 +45,7 @@ def make_hex(flash_kb):
     firmware start plus the 32-byte file-name block below the EEPROM,
     which both flash flows in the app require'''
     v = FLASH_VARIANTS[flash_kb]
+    flash_start = v.get('flash_start', MCU_FLASH_START)
     lines = []
     ela = None
 
@@ -58,9 +60,9 @@ def make_hex(flash_kb):
             lines.append(ihex_line(a & 0xFFFF, 0x00, data[off:off + 16]))
 
     fw = bytes((13 + i * 7) & 0xFF for i in range(4096))
-    emit(MCU_FLASH_START + v['fw_start'], fw)
+    emit(flash_start + v['fw_start'], fw)
     name = v['file_name'].encode().ljust(32, b'\0')
-    emit(MCU_FLASH_START + v['eeprom_offset'] - 32, name)
+    emit(flash_start + v['eeprom_offset'] - 32, name)
     lines.append(ihex_line(0, 0x01, b''))
     return '\n'.join(lines) + '\n'
 
@@ -99,11 +101,12 @@ def main():
         for generation in ('old', 'new'):
             for flash_kb in (32, 64, 128):
                 cells.append((mode, generation, flash_kb))
+        cells.append((mode, 'new', 'a13x'))
 
     hexes = {}
     tmpdir = tempfile.mkdtemp(prefix='am32-matrix-')
-    for kb in (32, 64, 128):
-        path = os.path.join(tmpdir, 'fw_%uk.hex' % kb)
+    for kb in FLASH_VARIANTS:
+        path = os.path.join(tmpdir, 'fw_%sk.hex' % kb)
         with open(path, 'w') as f:
             f.write(make_hex(kb))
         hexes[kb] = path
@@ -121,7 +124,8 @@ def main():
         else:
             expect = ('pass', None)
 
-        name = '%-6s %-3s %4uk' % (mode, generation, flash_kb)
+        size = '%uk' % flash_kb if isinstance(flash_kb, int) else flash_kb
+        name = '%-6s %-3s %5s' % (mode, generation, size)
         print('=== %s (expect %s) ===' % (name, expect[0]), flush=True)
         t0 = time.time()
         rc, out = run_cell(mode, generation, flash_kb, hexes[flash_kb],
@@ -130,11 +134,15 @@ def main():
 
         if expect[0] == 'pass':
             found_four = mode != '4way' or 'ESC 4 discovered' in out
-            ok = rc == 0 and found_four
+            # the family is the file name's last token in every variant
+            mcu = 'mcu=' + FLASH_VARIANTS[flash_kb]['file_name'].split('_')[-1]
+            ok = rc == 0 and found_four and mcu in out
             if ok:
                 detail = 'suite passed'
-            elif rc == 0:
+            elif rc == 0 and not found_four:
                 detail = 'suite did not discover all four ESCs'
+            elif rc == 0:
+                detail = 'MCU type not detected, expected %s' % mcu
             else:
                 detail = 'exit %u' % rc
         else:

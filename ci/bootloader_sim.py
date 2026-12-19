@@ -55,7 +55,9 @@ DEVINFO_FLASH_OFFSET = 0x0D00
 
 # per --flash-size identity: FLASH_SIZE_CODE (deviceInfo byte 4, high byte
 # of the app-side signature), eeprom offset, app start, address shift and
-# a file name whose trailing token matches the MCU type in src/mcu.ts
+# a file name whose trailing token matches the MCU type in src/mcu.ts.
+# Optional: flash_kb (default: the key), flash_start (default
+# MCU_FLASH_START) and write_align, the boundary CMD_PROG_FLASH needs.
 FLASH_VARIANTS = {
     32: {
         'size_code': 0x1F,       # signature 0x1F06 (STM32F051)
@@ -80,6 +82,20 @@ FLASH_VARIANTS = {
         'shift': 2,              # wire addresses are real offsets >> 2
         'pin_code': 0x14,        # PB4
         'file_name': 'AM32_CITEST_G431',
+    },
+    # AM32-bootloader A13X build (MCXA13x, formerly A153): BOARD_FLASH_SIZE
+    # 64, flash at address 0, and save_flash_nolib() refuses an address
+    # that is not 128-byte aligned
+    'a13x': {
+        'flash_kb': 64,
+        'flash_start': 0,
+        'write_align': 0x80,
+        'size_code': 0x15,       # signature 0x1506 (NXP ESC_8KB_PAGE)
+        'eeprom_offset': 0xE000,
+        'fw_start': 0x4000,
+        'shift': 0,
+        'pin_code': 0x12,        # PB2
+        'file_name': 'MR_ESC_SINGLE_A13X',
     },
 }
 
@@ -156,9 +172,11 @@ class EscModel(object):
     def __init__(self, generation, flash_kb, run_seconds=2.0, log=None):
         self.generation = generation
         v = FLASH_VARIANTS[flash_kb]
-        self.flash_size = flash_kb * 1024
-        self.eeprom_add = MCU_FLASH_START + v['eeprom_offset']
-        self.app_add = MCU_FLASH_START + v['fw_start']
+        self.flash_size = v.get('flash_kb', flash_kb) * 1024
+        self.flash_start = v.get('flash_start', MCU_FLASH_START)
+        self.write_align = v.get('write_align', 1)
+        self.eeprom_add = self.flash_start + v['eeprom_offset']
+        self.app_add = self.flash_start + v['fw_start']
         self.shift = v['shift']
         self.pin_code = v['pin_code']
         self.size_code = v['size_code']
@@ -192,7 +210,7 @@ class EscModel(object):
     def _devinfo_block(self):
         '''packed devinfo struct, layout as in bootloader/main.c: the
         uint16_t starts are (address >> shift) truncated to 16 bits'''
-        fw_rel = self.app_add - MCU_FLASH_START
+        fw_rel = self.app_add - self.flash_start
         return struct.pack(
             '<II9sBBHHHH',
             DEVINFO_MAGIC1, DEVINFO_MAGIC2, self.device_info(),
@@ -227,19 +245,19 @@ class EscModel(object):
         elif addr16 == 0x22:                     # ADDRESS_MAGIC_CONTINUE
             self.address = self.continue_address
         elif addr16 == 0x23 and self.generation == 'new':
-            self.address = MCU_FLASH_START + DEVINFO_FLASH_OFFSET
+            self.address = self.flash_start + DEVINFO_FLASH_OFFSET
         elif addr16 < 1024:
             # reserved (includes 0x23 on the old generation)
             return BAD_ACK
         else:
-            self.address = MCU_FLASH_START + (addr16 << self.shift)
+            self.address = self.flash_start + (addr16 << self.shift)
         return GOOD_ACK
 
     def read_mem(self, size):
         '''CMD_READ_FLASH_SIL: data bytes, or None for BAD_ACK'''
         if self.address == 0:
             return None
-        off = self.address - MCU_FLASH_START
+        off = self.address - self.flash_start
         data = bytes(self.flash[off:off + size])
         data += b'\xFF' * (size - len(data))
         self.continue_address = self.address + size
@@ -257,7 +275,9 @@ class EscModel(object):
         '''CMD_PROG_FLASH: returns GOOD_ACK or BAD_ACK'''
         if self.address < self.app_add:
             return BAD_ACK
-        off = self.address - MCU_FLASH_START
+        off = self.address - self.flash_start
+        if off % self.write_align:
+            return BAD_ACK
         if off + len(self.payload) > self.flash_size:
             return BAD_ACK
         data = bytearray(self.payload)
@@ -642,8 +662,10 @@ def main():
                         default='direct')
     parser.add_argument('--generation', choices=['old', 'new'],
                         default='new')
-    parser.add_argument('--flash-size', type=int, choices=[32, 64, 128],
-                        default=32)
+    parser.add_argument('--flash-size', choices=list(FLASH_VARIANTS),
+                        type=lambda s: int(s) if s.isdigit() else s,
+                        default=32,
+                        help='flash size in KB, or an MCU variant (a13x)')
     parser.add_argument('--run-seconds', type=float, default=2.0,
                         help='how long the "app" runs after CMD_RUN '
                              'before quiet-timing-out into the bootloader')

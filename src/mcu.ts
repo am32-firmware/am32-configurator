@@ -95,7 +95,8 @@ class Mcu {
                 signature: '0x1506',
                 page_size: 1024,
                 flash_size: 65536,
-                // the MCXA153 flash really is at address 0
+                // NXP MCXA13x (bootloader build A13X, formerly A153):
+                // its flash really is at address 0
                 flash_offset: '0x0',
                 firmware_start: '0x4000',
                 eeprom_offset: '0xE000',
@@ -132,8 +133,11 @@ class Mcu {
       always the last token: a DroneCAN build's name ends in _CAN, and some
       boards add their own suffix, as in STELLAR_G071_V1.
      */
-    static MCU_FAMILIES = ['A153', 'E230', 'F031', 'F051', 'F415', 'F421',
+    static MCU_FAMILIES = ['A13X', 'A153', 'E230', 'F031', 'F051', 'F415', 'F421',
         'G031', 'G071', 'G431', 'L431', 'V203'];
+
+    // A13X replaced the A153 build: either one's bootloader and firmware fit both
+    static MCU_ALIASES: Record<string, string> = { A153: 'A13X' };
 
     /*
       the MCU family named in an AM32 FILE_NAME, or null for the boards whose
@@ -141,6 +145,10 @@ class Mcu {
      */
     static mcuTypeFromFileName (fileName: string): string | null {
         return fileName.split('_').find(t => Mcu.MCU_FAMILIES.includes(t)) ?? null;
+    }
+
+    static isSameMcuFamily (a?: string | null, b?: string | null): boolean {
+        return !!a && !!b && (Mcu.MCU_ALIASES[a] ?? a) === (Mcu.MCU_ALIASES[b] ?? b);
     }
 
     static parseBootLoaderPin (pin: number): [boolean, string] {

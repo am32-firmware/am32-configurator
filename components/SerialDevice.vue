@@ -903,7 +903,7 @@ const startModalFlash = async () => {
                         throw new Error('File name not found in hex file.');
                     }
 
-                    if (tmp.mcuType && Mcu.mcuTypeFromFileName(hexFileName) !== tmp.mcuType) {
+                    if (tmp.mcuType && !Mcu.isSameMcuFamily(Mcu.mcuTypeFromFileName(hexFileName), tmp.mcuType)) {
                         logStore.logError('Invalid MCU type in hex file.');
                         throw new Error('Invalid MCU type in hex file.');
                     }
@@ -958,7 +958,7 @@ const startModalFlash = async () => {
                         throw new Error('Cannot tell the MCU type of the ESC.');
                     }
 
-                    if (amj.mcuType !== tmp.meta.am32.mcuType) {
+                    if (!Mcu.isSameMcuFamily(amj.mcuType, tmp.meta.am32.mcuType)) {
                         logStore.logError('Invalid MCU type in amj file.');
                         throw new Error('Invalid MCU type in amj file.');
                     }
