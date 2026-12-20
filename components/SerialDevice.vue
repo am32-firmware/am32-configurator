@@ -231,15 +231,15 @@
             </div>
             <div class="w-full text-center flex justify-center gap-2">
               <div
-                v-for="item of selectedEscsWithIndex"
-                :key="item.index"
+                v-for="n of selectedEscNumbers"
+                :key="n"
                 class="transition-all w-8 h-8 rounded-full text-center border border-gray-500 bg-gray-800 p-1 cursor-pointer"
                 :class="{
-                  'ring-2 ring-green-500 bg-green-300/30': savingOrApplyingSelectedEscs.includes(item.index)
+                  'ring-2 ring-green-500 bg-green-300/30': savingOrApplyingSelectedEscs.includes(n)
                 }"
-                @click="toggleSavingOrApplyingSelectedEsc(item.index);"
+                @click="toggleSavingOrApplyingSelectedEsc(n);"
               >
-                {{ item.index }}
+                {{ n }}
               </div>
             </div>
           </div>
@@ -293,15 +293,15 @@
               </div>
               <div class="w-full text-center flex justify-center gap-2">
                 <div
-                  v-for="item of selectedEscsWithIndex"
-                  :key="item.index"
+                  v-for="n of selectedEscNumbers"
+                  :key="n"
                   class="transition-all w-8 h-8 rounded-full text-center border border-gray-500 bg-gray-800 p-1 cursor-pointer"
                   :class="{
-                    'ring-2 ring-green-500 bg-green-300/30': savingOrApplyingSelectedEscs.includes(item.index)
+                    'ring-2 ring-green-500 bg-green-300/30': savingOrApplyingSelectedEscs.includes(n)
                   }"
-                  @click="toggleSavingOrApplyingSelectedEsc(item.index);"
+                  @click="toggleSavingOrApplyingSelectedEsc(n);"
                 >
-                  {{ item.index }}
+                  {{ n }}
                 </div>
               </div>
             </div>
@@ -332,15 +332,15 @@
               </div>
               <div class="w-full text-center flex justify-center gap-2">
                 <div
-                  v-for="item of selectedEscsWithIndex"
-                  :key="item.index"
+                  v-for="n of selectedEscNumbers"
+                  :key="n"
                   class="transition-all w-8 h-8 rounded-full text-center border border-gray-500 bg-gray-800 p-1 cursor-pointer"
                   :class="{
-                    'ring-2 ring-green-500 bg-green-300/30': savingOrApplyingSelectedEscs.includes(item.index)
+                    'ring-2 ring-green-500 bg-green-300/30': savingOrApplyingSelectedEscs.includes(n)
                   }"
-                  @click="toggleSavingOrApplyingSelectedEsc(item.index);"
+                  @click="toggleSavingOrApplyingSelectedEsc(n);"
                 >
-                  {{ item.index }}
+                  {{ n }}
                 </div>
               </div>
             </div>
@@ -379,15 +379,15 @@
               </div>
               <div class="w-full text-center flex justify-center gap-2">
                 <div
-                  v-for="item of selectedEscsWithIndex"
-                  :key="item.index"
+                  v-for="n of selectedEscNumbers"
+                  :key="n"
                   class="transition-all w-8 h-8 rounded-full text-center border border-gray-500 bg-gray-800 p-1 cursor-pointer"
                   :class="{
-                    'ring-2 ring-green-500 bg-green-300/30': savingOrApplyingSelectedEscs.includes(item.index)
+                    'ring-2 ring-green-500 bg-green-300/30': savingOrApplyingSelectedEscs.includes(n)
                   }"
-                  @click="toggleSavingOrApplyingSelectedEsc(item.index);"
+                  @click="toggleSavingOrApplyingSelectedEsc(n);"
                 >
-                  {{ item.index }}
+                  {{ n }}
                 </div>
               </div>
             </div>
@@ -440,11 +440,7 @@ const isFlashingActive = computed(() => escStore.activeTarget > -1);
 
 const progressIsIntermediate = computed(() => !['Writing', 'Verifying'].includes(escStore.step));
 
-const selectedEscsWithIndex = computed(() => {
-    return escStore.escData
-        .map((esc, index) => ({ esc, index: index + 1 }))
-        .filter(item => !item.esc.isError && item.esc.data?.isSelected);
-});
+const selectedEscNumbers = computed(() => escStore.selectedEscIndices.map(i => i + 1));
 
 const { data, status } = useAsyncData('get-releases', () => useFetch(`/api/files?filter=releases${includePrerelease.value ? '&prereleases' : ''}`), {
     watch: [includePrerelease]
@@ -494,7 +490,7 @@ const toggleSavingOrApplyingSelectedEsc = (n: number) => {
 
 watch([flashModalOpen, applyDefaultConfigModalOpen, saveConfigModalOpen, applyConfigModalOpen], (values) => {
     if (values.some(v => v)) {
-        savingOrApplyingSelectedEscs.value = selectedEscsWithIndex.value.map(e => e.index);
+        savingOrApplyingSelectedEscs.value = [...selectedEscNumbers.value];
     }
 });
 
@@ -766,7 +762,7 @@ const connectToEsc = async () => {
             description: 'Found empty settings, flashing default settings now!'
         });
 
-        savingOrApplyingSelectedEscs.value = selectedEscsWithIndex.value.map(e => e.index);
+        savingOrApplyingSelectedEscs.value = [...selectedEscNumbers.value];
 
         applyDefaultConfig();
     }
@@ -1231,6 +1227,7 @@ const applyDefaultConfig = async () => {
 
     if (applyConfigFile.value) {
         applyConfigFile.value.input.value = '';
+        applyConfigHasFile.value = false;
     }
 };
 
@@ -1272,6 +1269,7 @@ const applyConfig = async () => {
 
         if (applyConfigFile.value) {
             applyConfigFile.value.input.value = '';
+            applyConfigHasFile.value = false;
         }
     }
 };
