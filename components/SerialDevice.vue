@@ -231,7 +231,7 @@
             </div>
             <div class="w-full text-center flex justify-center gap-2">
               <div
-                v-for="n of escStore.selectedEscInfo.length"
+                v-for="n of selectedEscNumbers"
                 :key="n"
                 class="transition-all w-8 h-8 rounded-full text-center border border-gray-500 bg-gray-800 p-1 cursor-pointer"
                 :class="{
@@ -293,7 +293,7 @@
               </div>
               <div class="w-full text-center flex justify-center gap-2">
                 <div
-                  v-for="n of escStore.selectedEscInfo.length"
+                  v-for="n of selectedEscNumbers"
                   :key="n"
                   class="transition-all w-8 h-8 rounded-full text-center border border-gray-500 bg-gray-800 p-1 cursor-pointer"
                   :class="{
@@ -332,7 +332,7 @@
               </div>
               <div class="w-full text-center flex justify-center gap-2">
                 <div
-                  v-for="n of escStore.selectedEscInfo.length"
+                  v-for="n of selectedEscNumbers"
                   :key="n"
                   class="transition-all w-8 h-8 rounded-full text-center border border-gray-500 bg-gray-800 p-1 cursor-pointer"
                   :class="{
@@ -366,13 +366,20 @@
           </template>
           <div>
             <div class="flex flex-col gap-2">
-              <UInput ref="applyConfigFile" type="file" color="primary" variant="outline" placeholder=".bin" />
+              <UInput
+                ref="applyConfigFile"
+                type="file"
+                color="primary"
+                variant="outline"
+                placeholder=".bin"
+                @change="applyConfigHasFile = !!applyConfigFile?.input?.files?.length"
+              />
               <div class="text-center">
                 Select ESC(s) to apply:
               </div>
               <div class="w-full text-center flex justify-center gap-2">
                 <div
-                  v-for="n of escStore.selectedEscInfo.length"
+                  v-for="n of selectedEscNumbers"
                   :key="n"
                   class="transition-all w-8 h-8 rounded-full text-center border border-gray-500 bg-gray-800 p-1 cursor-pointer"
                   :class="{
@@ -387,7 +394,7 @@
           </div>
           <template #footer>
             <div class="text-right">
-              <UButton label="Apply" :disabled="savingOrApplyingSelectedEscs.length === 0 || applyConfigFile?.input.files.length === 0" @click="applyConfig" />
+              <UButton label="Apply" :disabled="savingOrApplyingSelectedEscs.length === 0 || !applyConfigHasFile" @click="applyConfig" />
             </div>
           </template>
         </UCard>
@@ -422,6 +429,7 @@ const applyConfigModalOpen = ref(false);
 const fileInput = ref<File | null>(null);
 const currentTab = ref(0);
 const applyConfigFile = ref();
+const applyConfigHasFile = ref(false);
 
 const selectedRelease = ref('');
 const selectedAsset = ref('');
@@ -431,6 +439,8 @@ const savingOrApplyingSelectedEscs = ref<number[]>([]);
 const isFlashingActive = computed(() => escStore.activeTarget > -1);
 
 const progressIsIntermediate = computed(() => !['Writing', 'Verifying'].includes(escStore.step));
+
+const selectedEscNumbers = computed(() => escStore.selectedEscIndices.map(i => i + 1));
 
 const { data, status } = useAsyncData('get-releases', () => useFetch(`/api/files?filter=releases${includePrerelease.value ? '&prereleases' : ''}`), {
     watch: [includePrerelease]
@@ -477,6 +487,12 @@ const toggleSavingOrApplyingSelectedEsc = (n: number) => {
         savingOrApplyingSelectedEscs.value.push(n);
     }
 };
+
+watch([flashModalOpen, applyDefaultConfigModalOpen, saveConfigModalOpen, applyConfigModalOpen], (values) => {
+    if (values.some(v => v)) {
+        savingOrApplyingSelectedEscs.value = [...selectedEscNumbers.value];
+    }
+});
 
 watchEffect(() => {
     if (assets.value && escStore.escData.length > 0) {
@@ -746,7 +762,7 @@ const connectToEsc = async () => {
             description: 'Found empty settings, flashing default settings now!'
         });
 
-        savingOrApplyingSelectedEscs.value = escStore.selectedEscInfo.map((_, i) => i + 1);
+        savingOrApplyingSelectedEscs.value = [...selectedEscNumbers.value];
 
         applyDefaultConfig();
     }
@@ -782,11 +798,16 @@ const connectToEsc = async () => {
     }
 };
 
-const writeConfig = async () => {
+const writeConfig = async (targets?: number[]) => {
     if (serialStore.isFourWay) {
         escStore.isSaving = true;
 
+        const targetList = Array.isArray(targets) ? targets : undefined;
+
         for (let i = 0; i < escStore.escData.length; ++i) {
+            if (targetList && !targetList.includes(i + 1)) {
+                continue;
+            }
             if (!escStore.escData[i].isError && escStore.escData[i].data.settingsDirty) {
                 const result = await FourWay.getInstance().writeSettings(i, escStore.escData[i].data).catch((err) => {
                     logError(`Error writing settings to ESC #${i + 1}: ${err.message}`);
@@ -1066,10 +1087,9 @@ const startFlash = async (hexString: string) => {
         }
     } else {
         for (const n of savingOrApplyingSelectedEscs.value) {
-            // n is a position in the filtered selectedEscInfo list the modal
-            // shows; map it to the escData slot / four-way target behind it
-            const i = escStore.selectedEscIndices[n - 1];
-            if (i === undefined) {
+            // n is the 1-based escData slot / four-way target shown in the modal
+            const i = n - 1;
+            if (!escStore.escData[i] || escStore.escData[i].isError || !escStore.escData[i].data) {
                 continue;
             }
             escStore.activeTarget = i;
@@ -1180,8 +1200,8 @@ const applyDefaultConfig = async () => {
     delete defaults.SUB_REVISION;
 
     for (const n of savingOrApplyingSelectedEscs.value) {
-        const i = escStore.selectedEscIndices[n - 1];
-        if (i === undefined) {
+        const i = n - 1;
+        if (!escStore.escData[i] || escStore.escData[i].isError || !escStore.escData[i].data) {
             continue;
         }
         const current = escStore.escData[i].data.settings;
@@ -1197,7 +1217,7 @@ const applyDefaultConfig = async () => {
         escStore.escData[i].data.settingsDirty = true;
     }
 
-    await writeConfig().catch((err) => {
+    await writeConfig(savingOrApplyingSelectedEscs.value).catch((err) => {
         logError(err.message);
     });
 
@@ -1207,13 +1227,14 @@ const applyDefaultConfig = async () => {
 
     if (applyConfigFile.value) {
         applyConfigFile.value.input.value = '';
+        applyConfigHasFile.value = false;
     }
 };
 
 const downloadEscConfig = () => {
     for (const n of savingOrApplyingSelectedEscs.value) {
-        const i = escStore.selectedEscIndices[n - 1];
-        if (i === undefined) {
+        const i = n - 1;
+        if (!escStore.escData[i] || escStore.escData[i].isError || !escStore.escData[i].data) {
             continue;
         }
         const blob = new Blob([escStore.escData[i].data.settingsBuffer.buffer as ArrayBuffer], {
@@ -1235,19 +1256,20 @@ const applyConfig = async () => {
             const settings = bufferToSettings(buffer, escStore.firstValidEscData?.data.settings.LAYOUT_REVISION as number);
 
             for (const n of savingOrApplyingSelectedEscs.value) {
-                const i = escStore.selectedEscIndices[n - 1];
-                if (i === undefined) {
+                const i = n - 1;
+                if (!escStore.escData[i] || escStore.escData[i].isError || !escStore.escData[i].data) {
                     continue;
                 }
                 escStore.escData[i].data.settings = settings;
                 escStore.escData[i].data.settingsDirty = true;
             }
 
-            await writeConfig();
+            await writeConfig(savingOrApplyingSelectedEscs.value);
         }
 
         if (applyConfigFile.value) {
             applyConfigFile.value.input.value = '';
+            applyConfigHasFile.value = false;
         }
     }
 };
