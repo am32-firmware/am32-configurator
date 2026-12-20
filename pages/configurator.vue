@@ -15,7 +15,7 @@
         <UTabs
           :items="tabs"
         >
-          <template v-if="(escStore.firstValidEscData?.data.settings?.LAYOUT_REVISION as number) < 3" #tune>
+          <template #tune>
             <div class="pt-4 flex flex-col gap-4">
               <div class="flex gap-4 w-full justify-center">
                 <div v-for="(info, n) of escStore.escData" :key="n">
@@ -76,14 +76,15 @@
                   <SettingFieldGroup
                     class="w-1/2"
                     title="Essentials"
-                    :eeprom-version="escStore.firstValidEscData?.data.settings.LAYOUT_REVISION as number"
-                    :firmware-version="`${escStore.firstValidEscData?.data.settings.MAIN_REVISION}.${escStore.firstValidEscData?.data.settings.SUB_REVISION}`"
+                    :eeprom-version="layoutVersion"
+                    :firmware-version="firmwareVersion"
                     :cols="1"
                     :switches="[{
                       field: 'DISABLE_STICK_CALIBRATION',
                       name: 'Disable stick calibration',
                       minFirmwareVersion: 'v2.19'
                     }]"
+                    @change="onSettingsChange"
                   >
                     <SettingField
                       :esc-info="escStore.selectedEscInfo"
@@ -98,8 +99,8 @@
                   </SettingFieldGroup>
                   <SettingFieldGroup
                     title="Motor"
-                    :eeprom-version="escStore.firstValidEscData?.data.settings.LAYOUT_REVISION as number"
-                    :firmware-version="`${escStore.firstValidEscData?.data.settings.MAIN_REVISION}.${escStore.firstValidEscData?.data.settings.SUB_REVISION}`"
+                    :eeprom-version="layoutVersion"
+                    :firmware-version="firmwareVersion"
                     :cols="3"
                     :switches="[{
                       field: 'STUCK_ROTOR_PROTECTION',
@@ -143,7 +144,7 @@
                     @change="onSettingsChange"
                   >
                     <SettingField
-                      v-if="isInEEpromVersion(escStore.firstValidEscData?.data.settings.LAYOUT_REVISION as number, 3)"
+                      v-if="isInEEpromVersion(layoutVersion, 3)"
                       :esc-info="escStore.selectedEscInfo"
                       field="TIMING_ADVANCE"
                       name="Timing advance"
@@ -203,6 +204,7 @@
                       type="number"
                       :min="2"
                       :max="36"
+                      :step="2"
                       show-value
                       @change="onSettingsChange"
                     />
@@ -222,7 +224,7 @@
                       name="PWM Frequency"
                       type="number"
                       :min="8"
-                      :max="isInEEpromVersion(escStore.firstValidEscData?.data.settings.LAYOUT_REVISION as number, 3) ? 144 : 48"
+                      :max="isInEEpromVersion(layoutVersion, 3) ? 144 : 48"
                       :step="1"
                       unit="kHz"
                       :disabled="(v: number) => (escStore.firstValidEscData?.data.settings.VARIABLE_PWM_FREQUENCY as number ?? 0) > 1"
@@ -237,9 +239,19 @@
                         </div>
                       </template>
                     </SettingField>
+                    <SettingField
+                      v-if="supportsDemagCompensation"
+                      :esc-info="escStore.selectedEscInfo"
+                      field="DEMAG_COMPENSATION"
+                      name="Missed ZC / demag compensation"
+                      type="select"
+                      :options="demagCompensationOptions"
+                      help="What the ESC does after a missed zero crossing or a long demagnetization. Coast only skips the power cut; the other levels reduce power after demag recovery."
+                      @change="onSettingsChange"
+                    />
                   </SettingFieldGroup>
                   <SettingFieldGroup
-                    v-if="isInEEpromVersion(escStore.firstValidEscData?.data.settings.LAYOUT_REVISION as number, 3)"
+                    v-if="isInEEpromVersion(layoutVersion, 3)"
                     title="Extended settings"
                     :cols="3"
                   >
@@ -249,7 +261,7 @@
                       name="Ramp rate"
                       type="number"
                       :min=".1"
-                      :max="20"
+                      :max="25"
                       :step=".1"
                       unit="% duty cycle per ms"
                       :display-factor=".1"
@@ -273,7 +285,7 @@
                   <SettingFieldGroup
                     title="Limits"
                     :cols="3"
-                    :firmware-version="`${escStore.firstValidEscData?.data.settings.MAIN_REVISION}.${escStore.firstValidEscData?.data.settings.SUB_REVISION}`"
+                    :firmware-version="firmwareVersion"
                     :switches="[{
                       field: 'LOW_VOLTAGE_CUTOFF',
                       name: 'Low voltage cut off',
@@ -313,11 +325,12 @@
                       field="CURRENT_LIMIT"
                       name="Current limit"
                       type="number"
-                      :min="0"
+                      :min="2"
                       :max="202"
                       :step="2"
                       :display-factor="2"
                       :disabled-value="202"
+                      :disabled-below="2"
                       show-value
                       @change="onSettingsChange"
                     />
@@ -333,11 +346,14 @@
                       :offset="250"
                       :display-factor="1"
                       :disabled="(value: number) => escStore.firstValidEscData?.data.settings.LOW_VOLTAGE_CUTOFF === 0"
-                      show-value
                       @change="onSettingsChange"
-                    />
+                    >
+                      <template #unit="{ value }">
+                        {{ ((value as number) / 100).toFixed(2) }} V per cell
+                      </template>
+                    </SettingField>
                     <SettingField
-                      v-if="isInEEpromVersion(escStore.firstValidEscData?.data.settings.LAYOUT_REVISION as number, 3)
+                      v-if="isInEEpromVersion(layoutVersion, 3)
                         && (escStore.firstValidEscData?.data.settings.LOW_VOLTAGE_CUTOFF as number) === 2"
                       :esc-info="escStore.selectedEscInfo"
                       field="ABSOLUTE_VOLTAGE_CUTOFF"
@@ -354,11 +370,11 @@
                     />
                   </SettingFieldGroup>
                   <SettingFieldGroup
-                    v-if="isInEEpromVersion(escStore.firstValidEscData?.data.settings.LAYOUT_REVISION as number, 3)"
+                    v-if="isInEEpromVersion(layoutVersion, 3)"
                     title="Current control"
                     :cols="3"
                     :class="{
-                      'before:content-[\'\'] before:absolute before:inset-0 blur-[2px]': (escStore.firstValidEscData?.data.settings.CURRENT_LIMIT as number) > 100
+                      'before:content-[\'\'] before:absolute before:inset-0 blur-[2px]': !isCurrentLimitActive
                     }"
                   >
                     <SettingField
@@ -367,7 +383,9 @@
                       name="Current P"
                       type="number"
                       :min="0"
-                      :max="255"
+                      :max="510"
+                      :step="2"
+                      :display-factor="2"
                       show-value
                       @change="onSettingsChange"
                     />
@@ -387,7 +405,9 @@
                       name="Current D"
                       type="number"
                       :min="0"
-                      :max="255"
+                      :max="510"
+                      :step="2"
+                      :display-factor="2"
                       show-value
                       @change="onSettingsChange"
                     />
@@ -427,15 +447,15 @@
                   <SettingFieldGroup
                     title="Brake"
                     :cols="3"
-                    :eeprom-version="escStore.firstValidEscData?.data.settings.LAYOUT_REVISION as number"
-                    :firmware-version="`${escStore.firstValidEscData?.data.settings.MAIN_REVISION}.${escStore.firstValidEscData?.data.settings.SUB_REVISION}`"
+                    :eeprom-version="layoutVersion"
+                    :firmware-version="firmwareVersion"
                     :switches="[{
                       field: 'BRAKE_ON_STOP',
                       name: 'Brake on stop',
                       maxFirmwareVersion: 'v2.18'
                     }, {
                       field: 'RC_CAR_REVERSING',
-                      name: 'Car type reverse breaking'
+                      name: 'Car type reverse braking'
                     }]"
                     :radios="[{
                       field: 'BRAKE_ON_STOP',
@@ -454,6 +474,16 @@
                     }]"
                     @change="onSettingsChange"
                   >
+                    <SettingField
+                      v-if="isInEEpromVersion(layoutVersion, 4)"
+                      :esc-info="escStore.selectedEscInfo"
+                      field="BRAKE_ON_ZERO_THROTTLE"
+                      name="Brake on zero throttle"
+                      type="select"
+                      :options="brakeOnZeroThrottleOptions"
+                      help="What the ESC does when throttle drops to zero while the motor is still spinning. The delayed options behave like Default, then switch to the brake on stop setting."
+                      @change="onSettingsChange"
+                    />
                     <SettingField
                       :esc-info="escStore.selectedEscInfo"
                       name="Brake strength"
@@ -485,7 +515,8 @@
                       type="number"
                       :min="0"
                       :max="5"
-                      :step="1"
+                      :step=".5"
+                      :display-factor=".5"
                       unit="%"
                       :disabled="(value: number) => escStore.firstValidEscData?.data.settings.BRAKE_ON_STOP !== 2"
                       @change="onSettingsChange"
@@ -505,7 +536,8 @@
                       type="number"
                       field="SERVO_LOW_THRESHOLD"
                       :min="750"
-                      :max="1250"
+                      :max="1260"
+                      :step="2"
                       :display-factor="2"
                       :offset="750"
                       show-value
@@ -518,7 +550,8 @@
                       type="number"
                       field="SERVO_HIGH_THRESHOLD"
                       :min="1750"
-                      :max="2250"
+                      :max="2260"
+                      :step="2"
                       :display-factor="2"
                       :offset="1750"
                       show-value
@@ -531,7 +564,7 @@
                       type="number"
                       field="SERVO_NEUTRAL"
                       :min="1374"
-                      :max="1630"
+                      :max="1629"
                       :display-factor="1"
                       :offset="1374"
                       show-value
@@ -566,6 +599,9 @@ const escStore = useEscStore();
 
 const syncAllEscTunes = ref(false);
 
+const firmwareVersion = computed(() => `${escStore.firstValidEscData?.data.settings.MAIN_REVISION ?? '0'}.${escStore.firstValidEscData?.data.settings.SUB_REVISION ?? '0'}`);
+const layoutVersion = computed(() => escStore.firstValidEscData?.data.settings.LAYOUT_REVISION as number ?? 0);
+
 const onChange = (payload: { index: number, field: EepromLayoutKeys, value: boolean }) => {
     escStore.escData[payload.index].data.settingsDirty = escStore.escData[payload.index].data.settings[payload.field] !== (payload.value ? 1 : 0);
     escStore.escData[payload.index].data.settings[payload.field] = (payload.value ? 1 : 0);
@@ -583,11 +619,9 @@ const isInEEpromVersion = (escEeepromVersion: number, minVersion?: number, maxVe
 
 const tabs = computed(() => {
     const ret = [
-        { label: 'Base', slot: 'settings', icon: 'i-material-symbols-settings' }
+        { label: 'Base', slot: 'settings', icon: 'i-material-symbols-settings' },
+        { label: 'Tune', slot: 'tune', icon: 'i-material-symbols-music-note' }
     ];
-    if (escStore.firstValidEscData?.data.settings && escStore.firstValidEscData?.data.settings.LAYOUT_REVISION as number < 3) {
-        ret.push({ label: 'Tune', slot: 'tune', icon: 'i-material-symbols-music-note' });
-    }
     return ret;
 });
 
@@ -611,8 +645,72 @@ const protocolOptions = [
     {
         value: 4,
         label: 'EDT ARM'
+    },
+    {
+        value: 5,
+        label: 'DroneCAN (CAN ESCs only)'
     }
 ];
+
+// firmware brake_on_zero_throttle: 0 default, 1 coast, 2 brake,
+// 3-9 brake on stop after (value - 2) seconds
+const brakeOnZeroThrottleOptions = [
+    {
+        value: 0,
+        label: 'Default (follows complementary PWM)'
+    },
+    {
+        value: 1,
+        label: 'Coast'
+    },
+    {
+        value: 2,
+        label: 'Brake'
+    },
+    ...[1, 2, 3, 4, 5, 6, 7].map(seconds => ({
+        value: seconds + 2,
+        label: `Brake on stop after ${seconds} s`
+    }))
+];
+
+// firmware demag_comp (byte 14): power cut is duty >> (7 - value) for 2-4
+const demagCompensationOptions = [
+    {
+        value: 0,
+        label: 'Off'
+    },
+    {
+        value: 1,
+        label: 'Coast only'
+    },
+    {
+        value: 2,
+        label: '1/32 power cut'
+    },
+    {
+        value: 3,
+        label: '1/16 power cut'
+    },
+    {
+        value: 4,
+        label: '1/8 power cut'
+    }
+];
+
+// demag_comp arrived in firmware 2.22 on the unchanged eeprom layout 4, so
+// the layout version alone cannot tell whether the ESC knows the byte
+const supportsDemagCompensation = computed(() => {
+    const settings = escStore.firstValidEscData?.data.settings;
+    const major = Number(settings?.MAIN_REVISION ?? 0);
+    const minor = Number(settings?.SUB_REVISION ?? 0);
+    return isInEEpromVersion(layoutVersion.value, 4) && (major > 2 || (major === 2 && minor >= 22));
+});
+
+// firmware enables the current limit for raw 1-100 only; 0 and >100 are off
+const isCurrentLimitActive = computed(() => {
+    const limit = escStore.firstValidEscData?.data.settings.CURRENT_LIMIT as number;
+    return limit > 0 && limit <= 100;
+});
 
 const onSettingsChange = ({ field, value, individual }: { field: EepromLayoutKeys, value: number | number[], individual?: number }) => {
     if (individual !== undefined) {

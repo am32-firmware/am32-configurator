@@ -22,6 +22,7 @@ class Flash {
                 pin: '',
                 version: 0
             },
+            v3: null,
             layoutSize: 0,
             settingsDirty: false,
             settings: {},
@@ -55,6 +56,27 @@ class Flash {
         return image;
     }
 
+    static getFileName (hex: Hex, address: number): string | null {
+        // HEX records can merge the name with preceding code or split it
+        // across blocks. Read at its absolute flash address, bounded by the
+        // 32-byte name region, rather than decoding a whole parsed block.
+        const bytes: number[] = [];
+        for (let i = 0; i < 32; i++) {
+            const currentAddress = address + i;
+            const block = hex.data.find(d => currentAddress >= d.address &&
+                currentAddress < d.address + d.bytes);
+            if (!block) {
+                return null;
+            }
+            const byte = block.data[currentAddress - block.address];
+            if (byte === 0) {
+                return new TextDecoder().decode(new Uint8Array(bytes));
+            }
+            bytes.push(byte);
+        }
+        return null;
+    }
+
     static parseHex (hexString: string): Hex | null {
         let string = hexString.split('\n');
         string = string.map(e => e.endsWith('\r') ? e.substring(0, e.length - 1) : e);
@@ -75,7 +97,7 @@ class Flash {
         let nextAddress = 0;
 
         for (let i = 0; i < string.length; i += 1) {
-            // each byte is represnted by two chars
+            // each byte is represented by two chars
             const byteCount = parseInt(string[i].substr(1, 2), 16);
             const address = parseInt(string[i].substr(3, 4), 16);
             const recordType = parseInt(string[i].substr(7, 2), 16);
@@ -130,11 +152,9 @@ class Flash {
                 }
                 break;
 
-                // start segment address record
+                // start segment address record: the program entry point,
+                // irrelevant to what gets flashed
             case 0x03:
-                if (parseInt(content, 16) !== 0) { // ignore if segment is 0
-                    throw new Error('start segment address record found - NOT IMPLEMENTED!');
-                }
                 break;
 
                 // extended linear address record

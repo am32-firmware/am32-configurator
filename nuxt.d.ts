@@ -43,6 +43,7 @@ interface Hex {
 interface BlobFolderFile {
     name: string;
     url: string;
+    downloadUrl?: string;
 }
 
 interface BlobFolder {
@@ -55,8 +56,19 @@ type AmjType = {
     type: 'bl_update' | 'fw_update',
     githash: string,
     version: string,
-    mcuType: 'F421' | 'F051' | 'F415' | 'E230' | 'G071' | 'F031',
+    // AM32 MCU family, eg F051 or L431
+    mcuType: string,
+    // the pin the bootloader listens on, eg PA2
     pin: 'PA2' | 'PB4' | string,
+    // build target tag for a per-board build, eg TBS16SL4
+    target?: string,
+    flashSize?: string,
+    /*
+      a transition updater installs a 16k DroneCAN bootloader from a legacy
+      4k bootloader, so it is flashed over the application rather than
+      needing the CAN bootloader to already be there
+     */
+    transition?: boolean,
     hex: string
 };
 
@@ -64,6 +76,27 @@ type CacheEntry = {
     name: string,
     url: string
 };
+
+interface Sponsor {
+    id: string;
+    name: string;
+    image: string;
+    url: string;
+    class: string;
+    hideAfter: string | null;
+    createdAt: string;
+    updatedAt: string;
+}
+
+interface User {
+    id: string;
+    username: string;
+    email: string | null;
+    role: string;
+    active: boolean;
+    createdAt: Date;
+    updatedAt: Date;
+}
 
 declare module 'bluejay-rtttl-parse' {
     // biome-ignore lint/complexity/noStaticOnlyClass: <explanation>
