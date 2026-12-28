@@ -81,6 +81,17 @@ class Mcu {
                 firmware_start: '0x1000',
                 eeprom_offset: '0x7c00'
             },
+            5106: {
+                name: 'G051ESC_32KB_2KB_PAGE',
+                signature: '0x5106',
+                page_size: 2048,
+                //The g051 must use a unique identifier for 32k variants
+                //64k g051 can use g071 firmwares and bootloader.
+                flash_size: 32768,
+                flash_offset: '0x08000000',
+                firmware_start: '0x1000',
+                eeprom_offset: '0x7800'
+            },
             3506: {
                 name: 'ARM64K',
                 signature: '0x3506',
@@ -134,7 +145,7 @@ class Mcu {
       boards add their own suffix, as in STELLAR_G071_V1.
      */
     static MCU_FAMILIES = ['A13X', 'A153', 'E230', 'F031', 'F051', 'F415', 'F421',
-        'G031', 'G071', 'G431', 'L431', 'V203'];
+        'G031', 'G051', 'G071', 'G431', 'L431', 'V203'];
 
     // A13X replaced the A153 build: either one's bootloader and firmware fit both
     static MCU_ALIASES: Record<string, string> = { A153: 'A13X' };
