@@ -25,7 +25,7 @@ interface FourWayResponse {
 }
 
 type SettingsType = 'select' | 'bool' | 'string' | 'number' | 'rtttl';
-type SettingsSelectOptionsType = { label: string, value: number };
+type SettingsSelectOptionsType = { label: string, value: number, disabled?: boolean };
 
 interface HexData {
     address: number,

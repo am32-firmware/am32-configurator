@@ -404,6 +404,7 @@ import { FOUR_WAY_COMMANDS, FourWay } from '~/src/communication/four_way';
 import Msp, { MSP_COMMANDS } from '~/src/communication/msp';
 import Serial from '~/src/communication/serial';
 import db from '~/src/db';
+import { HIGHEST_LAYOUT_REVISION, isConfigImage, mergeConfigFile } from '~/src/eeprom';
 import Flash from '~/src/flash';
 import Mcu, { type EscData } from '~/src/mcu';
 
@@ -1109,9 +1110,6 @@ const startFlash = async (hexString: string) => {
     }
 };
 
-// newest eeprom layout we know defaults for
-const HIGHEST_LAYOUT_REVISION = 4;
-
 const applyDefaultConfig = async () => {
     const rawEscVersion = escStore.firstValidEscData?.data.settings.LAYOUT_REVISION as number;
     const escName = escStore.firstValidEscData?.data.meta.am32.fileName;
@@ -1232,18 +1230,26 @@ const applyConfig = async () => {
         const file: File = applyConfigFile.value.input.files[0];
         if (file) {
             const buffer = new Uint8Array(await file.arrayBuffer());
-            const settings = bufferToSettings(buffer, escStore.firstValidEscData?.data.settings.LAYOUT_REVISION as number);
+            if (!isConfigImage(buffer)) {
+                logError(`${file.name} is not a valid ESC config file, nothing was written`);
+                applyConfigModalOpen.value = false;
+                return;
+            }
+            const settings = bufferToSettings(buffer, buffer[1]);
 
             for (const n of savingOrApplyingSelectedEscs.value) {
                 const i = escStore.selectedEscIndices[n - 1];
                 if (i === undefined) {
                     continue;
                 }
-                escStore.escData[i].data.settings = settings;
+                escStore.escData[i].data.settings = mergeConfigFile(escStore.escData[i].data.settings, settings);
                 escStore.escData[i].data.settingsDirty = true;
             }
 
-            await writeConfig();
+            // a failed write must show in the log, as in applyDefaultConfig
+            await writeConfig().catch((err) => {
+                logError(err.message);
+            });
         }
 
         if (applyConfigFile.value) {

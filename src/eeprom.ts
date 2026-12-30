@@ -12,6 +12,9 @@ export interface EepromField {
     sanitize?: (value: number) => number;
 }
 
+// newest eeprom layout we know defaults for
+export const HIGHEST_LAYOUT_REVISION = 4;
+
 export type EepromLayoutField = {
     [key: string]: EepromField;
 }
@@ -93,6 +96,22 @@ export const EepromLayout = {
         size: 1,
         minEepromVersion: 4,
         sanitize: (value: number) => (value > 4 ? 0 : value)
+    },
+    // SBUS_CHANNEL and TELEMETRY_PROTOCOL arrived with firmware 2.23 on the
+    // unchanged layout 4, so the UI gates them on the firmware version. The
+    // firmware does not rewrite these bytes; the sanitizers mirror how it
+    // uses them
+    SBUS_CHANNEL: {
+        offset: 0x0F,
+        size: 1,
+        minEepromVersion: 4,
+        sanitize: (value: number) => (value > 16 ? 0 : value)
+    },
+    TELEMETRY_PROTOCOL: {
+        offset: 0x10,
+        size: 1,
+        minEepromVersion: 4,
+        sanitize: (value: number) => (value === 1 ? 1 : 0)
     },
     MOTOR_DIRECTION: {
         offset: 0x11,
@@ -241,3 +260,46 @@ export type EepromLayoutValues = typeof EepromLayout[EepromLayoutKeys];
 export type McuSettings = {
     [key in EepromLayoutKeys as string]: number | number[] | Uint8Array | string;
 };
+
+// SBUS/FBUS input and S.Port telemetry need firmware 2.23. Erased bytes read
+// 255, and some builds number themselves 200.x for stock 2.x
+export function supportsReceiverInput (settings: McuSettings): boolean {
+    const layout = Number(settings.LAYOUT_REVISION);
+    const rawMajor = Number(settings.MAIN_REVISION);
+    const minor = Number(settings.SUB_REVISION);
+    const major = rawMajor >= 100 ? Math.floor(rawMajor / 100) : rawMajor;
+    // erased flash need not read 0xFF (a CH32V203 reads 0xE339: layout 227,
+    // version 227.57), so only a plausible layout number counts
+    return layout >= 4 && layout <= 64 && rawMajor < 0xFF && minor < 0xFF &&
+        (major > 2 || (major === 2 && minor >= 23));
+}
+
+// the checks applyDefaultConfig makes on a default image: a file that fails
+// them would be written to the ESC mostly as 0xFF
+export function isConfigImage (buffer: Uint8Array): boolean {
+    return buffer.length >= 48 && buffer[0] <= 1 &&
+        buffer[1] >= 1 && buffer[1] <= HIGHEST_LAYOUT_REVISION;
+}
+
+// what "Apply config" stores for one ESC. Fields the file lacks keep the ESC's
+// value, and the ESC stays what it is: only its tuning comes from the file
+export function mergeConfigFile (current: McuSettings, fromFile: McuSettings): McuSettings {
+    const merged: McuSettings = {
+        ...current,
+        ...fromFile,
+        BOOT_LOADER_REVISION: current.BOOT_LOADER_REVISION,
+        MAIN_REVISION: current.MAIN_REVISION,
+        SUB_REVISION: current.SUB_REVISION
+    };
+    // an erased eeprom has no boot byte or layout to keep
+    const layout = current.LAYOUT_REVISION as number;
+    if (layout >= 1 && layout <= HIGHEST_LAYOUT_REVISION) {
+        merged.BOOT_BYTE = current.BOOT_BYTE;
+        merged.LAYOUT_REVISION = current.LAYOUT_REVISION;
+    }
+    // older firmware arms on SBUS (6) or FBUS (7) but ignores the throttle
+    if ((fromFile.ESC_PROTOCOL === 6 || fromFile.ESC_PROTOCOL === 7) && !supportsReceiverInput(current)) {
+        merged.ESC_PROTOCOL = current.ESC_PROTOCOL;
+    }
+    return merged;
+}

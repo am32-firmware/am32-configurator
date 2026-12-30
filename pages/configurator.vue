@@ -93,8 +93,65 @@
                       type="select"
                       :options="protocolOptions"
                       placeholder="Select input protocol"
-                      help="Help text"
+                      help="How the ESC receives its throttle. Auto detects DShot or servo PWM."
                       @change="onSettingsChange"
+                    />
+                    <template v-if="supportsReceiverSettings">
+                      <div class="text-xs text-gray-500">
+                        SBUS, FBUS and S.Port need firmware 2.23 on an AT32F421, STM32F051 or STM32G071 ESC; FBUS and S.Port also need a telemetry pad. Do not select SBUS or FBUS on other ESCs: the motor may not run. Other configurators, and older versions of this one, erase the throttle channel and S.Port when they save.
+                      </div>
+                      <SettingField
+                        v-if="holdsReceiverInput"
+                        :esc-info="escStore.selectedEscInfo"
+                        field="SBUS_CHANNEL"
+                        name="Throttle channel"
+                        type="select"
+                        :options="throttleChannelOptions"
+                        help="Receiver channel that controls the throttle. All selected ESCs get the same channel; to use different channels, select one ESC at a time."
+                        @change="onSettingsChange"
+                      />
+                      <SettingField
+                        v-if="showTelemetryProtocol"
+                        :esc-info="escStore.selectedEscInfo"
+                        field="TELEMETRY_PROTOCOL"
+                        name="Telemetry protocol"
+                        type="select"
+                        :options="telemetryProtocolOptions"
+                        help="What the ESC sends on the telemetry pin. FrSky S.Port replaces KISS telemetry: a flight controller that expects KISS telemetry gets no data. One ESC per S.Port wire."
+                        @change="onSettingsChange"
+                      />
+                      <UAlert
+                        v-if="isThrottleChannelMissing"
+                        icon="i-heroicons-exclamation-triangle"
+                        title="No throttle channel"
+                        variant="subtle"
+                        color="red"
+                        description="No throttle channel selected. The ESC will not arm. With FBUS it also restarts every few seconds."
+                      />
+                      <UAlert
+                        v-if="holdsSbus"
+                        icon="i-heroicons-exclamation-triangle"
+                        title="SBUS input"
+                        variant="subtle"
+                        color="orange"
+                        description="After saving, this ESC takes its throttle from the SBUS receiver on the signal pin and no longer responds to DShot or servo signals. Remove the propeller before testing. To change settings later: unplug the receiver, connect the programmer to the signal pin and power-cycle the ESC."
+                      />
+                      <UAlert
+                        v-if="holdsFbus"
+                        icon="i-heroicons-exclamation-triangle"
+                        title="FBUS input"
+                        variant="subtle"
+                        color="orange"
+                        description="After saving, this ESC takes its throttle from, and sends its telemetry to, the FBUS receiver on the telemetry pin and ignores the signal pin. One ESC per FBUS wire. AT32F421 ESCs need the receiver's non-inverted S.Port pad, STM32F051 and G071 ESCs the normal one. Remove the propeller before testing. To change settings later: unplug the receiver, connect the programmer to the signal pin and power-cycle the ESC; it cannot be reached while the receiver is running."
+                      />
+                    </template>
+                    <UAlert
+                      v-if="hasUnsupportedReceiverInput"
+                      icon="i-heroicons-exclamation-triangle"
+                      title="Not supported by this firmware"
+                      variant="subtle"
+                      color="red"
+                      description="A selected ESC is set to SBUS or FBUS, but its firmware does not support it. Its motor may not run. Select only that ESC, choose another protocol and save."
                     />
                   </SettingFieldGroup>
                   <SettingFieldGroup
@@ -592,7 +649,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import type { EepromLayoutKeys } from '~/src/eeprom';
+import { supportsReceiverInput, type EepromLayoutKeys } from '~/src/eeprom';
 
 const serialStore = useSerialStore();
 const escStore = useEscStore();
@@ -625,7 +682,11 @@ const tabs = computed(() => {
     return ret;
 });
 
-const protocolOptions = [
+// firmware input_type values that take the throttle from a receiver
+const INPUT_SBUS = 6;
+const INPUT_FBUS = 7;
+
+const baseProtocolOptions = [
     {
         value: 0,
         label: 'Auto'
@@ -651,6 +712,60 @@ const protocolOptions = [
         label: 'DroneCAN (CAN ESCs only)'
     }
 ];
+
+// a changed value is written to all selected ESCs, so all of them must know it
+const supportsReceiverSettings = computed(() => escStore.selectedEscInfo.length > 0 &&
+    escStore.selectedEscInfo.every(info => supportsReceiverInput(info.settings)));
+
+const isReceiverInput = (inputType: unknown) => inputType === INPUT_SBUS || inputType === INPUT_FBUS;
+const holdsInput = (inputType: number) => escStore.selectedEscInfo.some(info => info.settings.ESC_PROTOCOL === inputType);
+const holdsSbus = computed(() => holdsInput(INPUT_SBUS));
+const holdsFbus = computed(() => holdsInput(INPUT_FBUS));
+const holdsReceiverInput = computed(() => holdsSbus.value || holdsFbus.value);
+
+// a held but unsupported value stays listed so the select is not blank
+const protocolOptions = computed(() => {
+    const supported = supportsReceiverSettings.value;
+    const options: SettingsSelectOptionsType[] = [...baseProtocolOptions];
+    if (supported || holdsSbus.value) {
+        options.push({ value: INPUT_SBUS, label: supported ? 'SBUS (receiver on signal pin)' : 'SBUS (not supported by all selected ESCs)', disabled: !supported });
+    }
+    if (supported || holdsFbus.value) {
+        options.push({ value: INPUT_FBUS, label: supported ? 'FBUS (receiver on telemetry pin)' : 'FBUS (not supported by all selected ESCs)', disabled: !supported });
+    }
+    return options;
+});
+
+const throttleChannelOptions = [
+    {
+        value: 0,
+        label: 'None (ESC will not arm)'
+    },
+    ...Array.from({ length: 16 }, (_, i) => ({
+        value: i + 1,
+        label: `Channel ${i + 1}`
+    }))
+];
+
+const telemetryProtocolOptions = [
+    {
+        value: 0,
+        label: 'KISS serial telemetry'
+    },
+    {
+        value: 1,
+        label: 'FrSky S.Port'
+    }
+];
+
+// the firmware ignores the telemetry protocol while FBUS owns the pin
+const showTelemetryProtocol = computed(() => supportsReceiverSettings.value &&
+    !escStore.selectedEscInfo.every(info => info.settings.ESC_PROTOCOL === INPUT_FBUS));
+const isThrottleChannelMissing = computed(() => supportsReceiverSettings.value &&
+    escStore.selectedEscInfo.some(info => isReceiverInput(info.settings.ESC_PROTOCOL) && !info.settings.SBUS_CHANNEL));
+// per ESC: a supported ESC next to an older one must not be reported
+const hasUnsupportedReceiverInput = computed(() => escStore.selectedEscInfo.some(info =>
+    isReceiverInput(info.settings.ESC_PROTOCOL) && !supportsReceiverInput(info.settings)));
 
 // firmware brake_on_zero_throttle: 0 default, 1 coast, 2 brake,
 // 3-9 brake on stop after (value - 2) seconds
