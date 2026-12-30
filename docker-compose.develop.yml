@@ -1,0 +1,42 @@
+# Side stack for develop.am32.ca, on the host that also runs am32.ca.
+#
+# Only the web container. docker-compose.yml cannot run twice on one host:
+# its MariaDB publishes host port 3308, its redis service joins the shared
+# redis-net under the alias "cache", and with PREFIX/DOMAIN unset it claims
+# the container name and the Traefik host rule of the main site. The
+# defaults below are the develop ones on purpose.
+#
+# The stack reads the live data and must not change it:
+# - DATABASE_URL points at the live MariaDB through the host port, with a
+#   user that may only SELECT (mysql://<user>:<password>@host.docker.internal:3308/am32)
+# - the firmware files and the uploads of the main site are mounted read-only
+services:
+  configurator:
+    container_name: ${PREFIX:-develop-}configurator
+    build:
+      context: ./
+      dockerfile: docker/Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-}
+    restart: unless-stopped
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.${PREFIX:-develop-}configurator.rule=Host(`${DOMAIN:-develop.am32.ca}`)
+      - traefik.http.routers.${PREFIX:-develop-}configurator.service=${PREFIX:-develop-}configurator
+      - traefik.http.services.${PREFIX:-develop-}configurator.loadbalancer.server.port=3000
+    pull_policy: build
+    env_file: stack.env
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - uploads:/usr/src/app/public/uploads:ro
+      - ${FILES_HOST_PATH:-./storage/files}:/data/files:ro
+    networks:
+      - proxy
+networks:
+  proxy:
+    external: true
+volumes:
+  uploads:
+    external: true
+    name: ${UPLOADS_VOLUME:-am32-configurator_uploads}
